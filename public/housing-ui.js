@@ -47,11 +47,11 @@ export function setHousingMode(enabled) {
   if(enabled){ai.checked=true;sort.value='value';document.querySelector('#ai-options').hidden=false;}
   else if(sort.value==='value')sort.value='relevance';
   for(const id of ['readComments','expandReplies']){
-    const input=document.getElementById(id);input.disabled=enabled;if(enabled)input.checked=true;
+    const input=document.getElementById(id);input.disabled=false;
   }
   document.querySelector('#comment-options').hidden=!document.querySelector('#readComments').checked;
-  document.querySelector('.comments-section .toggle-heading p').textContent=enabled?'租房必读评论与回复，作者补充参与字段提取':'滚动读取评论，发现更具体的讨论';
-  document.querySelector('.comments-section .tag').textContent=enabled?'房源必读':'可选';
+  document.querySelector('.comments-section .toggle-heading p').textContent=enabled?'默认先读正文降低请求频率；需要时可开启，或在结果卡片单帖补读评论':'滚动读取评论，发现更具体的讨论';
+  document.querySelector('.comments-section .tag').textContent=enabled?'按需可选':'可选';
   document.querySelector('.range-row').hidden=enabled;
   document.querySelector('#requirement').placeholder=enabled?'可补充小区名称或地址线索':'描述你想找的内容，例如：适合新手，写明公共交通和路线难度';
   document.querySelector('#keywords').placeholder = enabled ? '例如：余杭 整租 两室一厅，闲林 两房整租' : '例如：杭州徒步，周末露营';
@@ -59,7 +59,7 @@ export function setHousingMode(enabled) {
   const form = document.querySelector('#search-form');
   form.dataset.searchType = enabled ? 'housing' : 'notes';
   const guide=document.querySelector('.how-it-works');
-  if(enabled)guide.innerHTML='<div><span class="small-spark">✧</span><strong>正文与评论共同补全房源</strong></div><div class="steps"><span>读取正文与回复</span><span>AI 逐套提取</span><span>小区独立测距</span><span>性价比排序</span></div><p>有小区名且未明确排除即可核验地图，无需等租金面积齐全；作者评论补充字段保留来源。高德覆盖不足时标记待核实。</p>';
+  if(enabled)guide.innerHTML='<div><span class="small-spark">✧</span><strong>列表预筛 + 正文优先，减少账号请求</strong></div><div class="steps"><span>列表初筛</span><span>缓存复用</span><span>正文提取与测距</span><span>按需补读评论</span></div><p>自动跳过明显不符的列表项并复用 48 小时内本地缓存；默认仅读正文，需要补充细节时可在单条卡片点击「补读评论」。</p>';
   else guide.innerHTML='<div><span class="small-spark">✧</span><strong>你的检索助手，这样工作</strong></div><div class="steps"><span>关键词检索</span><span>指标过滤</span><span>AI 语义评估</span><span>精选结果</span></div><p>指标以采集时为准。搜索覆盖 MCP 返回批次，图片及视频内容暂不解析。</p>';
   form.dispatchEvent(new Event('searchtypechange'));
 }

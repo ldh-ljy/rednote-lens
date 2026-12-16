@@ -133,6 +133,19 @@ const server = http.createServer(async (req, res) => {
         if (typeof input?.itemId !== 'string') throw new AppError('请选择要确认的房源');
         return json(res, 200, await manager.review(housingReview[1], input.itemId, input, {...settings}));
       }
+      const fetchCommentsMatch = path.match(/^\/api\/tasks\/([\w-]+)\/fetch-comments$/u);
+      if (req.method === 'POST' && fetchCommentsMatch) {
+        const input = await body(req);
+        if (typeof input?.itemId !== 'string') throw new AppError('请选择要补读评论的笔记');
+        if (manager.active() || connectionBusy) throw new AppError('浏览器正在执行操作，请稍后再试', 409);
+        connectionBusy = true;
+        try {
+          const current = { ...settings, apiKey: getDeepSeekKey(), getDeepSeekKey };
+          return json(res, 200, await manager.fetchComments(fetchCommentsMatch[1], input.itemId, current, { expandReplies: input.expandReplies === true }));
+        } finally {
+          connectionBusy = false;
+        }
+      }
       const match = path.match(/^\/api\/tasks\/([\w-]+)(?:\/(cancel|export))?$/u);
       if (match) {
         const task = manager.get(match[1]);

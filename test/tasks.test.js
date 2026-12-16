@@ -70,7 +70,7 @@ test('模型失败标记待核实，绝不伪造 AI 评分', async t => {
   assert.equal(task.status, 'partial'); assert.equal(task.counts.matched, 0); assert.equal(task.counts.pending, 1); assert.equal(task.items[0].ai, undefined);
 });
 
-test('真实租房编排自动拉评论回复，通用规则待核实时仍提取并独立核验地图',async t=>{
+test('租房编排支持默认仅读正文与显式开启评论回复，且独立核验地图',async t=>{
   let detailArgs,seenNote,mapCalls=0;
   const manager=await fixture(t,{
     openMcp:async()=>({close:async()=>{},call:async(name,args)=>{
@@ -82,11 +82,113 @@ test('真实租房编排自动拉评论回复，通用规则待核实时仍提�
     extractHousing:async note=>{seenNote=note;return {listings:[{community:'青禾苑',district:null,partition:null,rentalType:'entire',bedrooms:2,livingRooms:1,offerType:'offering',rentMonthly:null,areaSqm:null,ageYears:null,extractionIndex:0}]};},
     openAmap:async()=>({close:async()=>{}}),verifyHousingLocation:async()=>{mapCalls++;return {status:'verified',city:'杭州市',district:'余杭区',walkMeters:800};}
   });
-  const task=manager.create({keywords:'余杭',housingEnabled:true,readComments:false,expandReplies:false},{apiKey:'test-key',amapKey:'test-amap'});
-  await finished(manager,task);
+  const bodyOnly=manager.create({keywords:'余杭',housingEnabled:true,useCache:false},{apiKey:'test-key',amapKey:'test-amap'});
+  await finished(manager,bodyOnly);
+  assert.equal(detailArgs.load_all_comments,false);assert.equal(seenNote.comments.length,0);
+  const withComments=manager.create({keywords:'余杭',housingEnabled:true,readComments:true,expandReplies:true,useCache:false},{apiKey:'test-key',amapKey:'test-amap'});
+  await finished(manager,withComments);
   assert.equal(detailArgs.load_all_comments,true);assert.equal(detailArgs.click_more_replies,true);
   assert.equal(seenNote.comments.length,2);assert.equal(seenNote.comments[1].isAuthor,true);
-  assert.equal(mapCalls,1);assert.equal(task.items[0].housing.map.walkMeters,800);
-  assert.ok(task.items[0].rules.unknowns.includes('发布时间缺失'));
-  assert.match(task.events.map(e=>e.message).join('\n'),/作者补充 1 条/u);
+  assert.equal(mapCalls,2);assert.equal(withComments.items[0].housing.map.walkMeters,800);
+  assert.ok(withComments.items[0].rules.unknowns.includes('发布时间缺失'));
+  assert.match(withComments.events.map(e=>e.message).join('\n'),/作者补充 1 条/u);
+});
+
+test('列表预筛跳过详情请求，跨任务缓存复用并按需补读单帖评论', async t => {
+  const detailCalls = [];
+  const delays = [];
+  let returnComments = false;
+  const fakeMcp = {
+    async close() {},
+    async call(name, args) {
+      if (name === 'check_login_status') return { structuredContent: { isLoggedIn: true } };
+      if (name === 'search_feeds') {
+        return {
+          structuredContent: {
+            feeds: [
+              { id: 'skip-me', xsecToken: 'tok-skip', noteCard: { displayTitle: '求租余杭两室一厅' } },
+              { id: 'keep-me', xsecToken: 'tok-keep', noteCard: { displayTitle: '青禾苑整租两室一厅' } }
+            ]
+          }
+        };
+      }
+      detailCalls.push(args);
+      return {
+        structuredContent: {
+          data: {
+            note: { noteId: args.feed_id, title: '青禾苑整租两室一厅', desc: '余杭区青禾苑整租两室一厅非隔断', user: { userId: 'owner' }, time: Date.now() - 1000 },
+            comments: { list: returnComments ? [{ id: 'c1', content: '月租2800元，80平', userInfo: { userId: 'owner' } }] : [] }
+          }
+        }
+      };
+    }
+  };
+  const manager = await fixture(t, {
+    delay: async ms => { delays.push(ms); },
+    random: () => 0.5,
+    openMcp: async () => fakeMcp,
+    extractHousing: async note => ({
+      listings: [{
+        community: '青禾苑', district: '余杭区', partition: false, rentalType: 'entire', bedrooms: 2, livingRooms: 1, offerType: 'offering',
+        rentMonthly: note.comments.length ? 2800 : null, areaSqm: note.comments.length ? 80 : null, ageYears: 8, extractionIndex: 0
+      }]
+    }),
+    openAmap: async () => ({ close: async () => {} }),
+    verifyHousingLocation: async () => ({ status: 'verified', city: '杭州市', district: '余杭区', walkMeters: 600, thresholdCoverageComplete: true })
+  });
+
+  // 任务 1：列表预筛跳过 skip-me，仅对 keep-me 调用 1 次详情
+  const task1 = manager.create({ keywords: ['余杭', '未来科技城'], housingEnabled: true }, { apiKey: 'k', amapKey: 'a' });
+  await finished(manager, task1);
+  assert.equal(detailCalls.length, 1);
+  assert.equal(detailCalls[0].feed_id, 'keep-me');
+  assert.equal(task1.counts.preScreened, 1);
+  assert.equal(task1.counts.cached, 0);
+  // 2 组关键词之间有 1 次节拍等待，1 次详情请求后有 1 次节拍等待，预筛不等待
+  assert.equal(delays.length, 2);
+  assert.ok(delays.every(ms => ms >= 8000 && ms <= 15000));
+
+  // 任务 2：相同条件再次搜索，keep-me 命中 48h 缓存，0 次 get_feed_detail 请求
+  const task2 = manager.create({ keywords: '余杭', housingEnabled: true }, { apiKey: 'k', amapKey: 'a' });
+  await finished(manager, task2);
+  assert.equal(detailCalls.length, 1);
+  assert.equal(task2.counts.preScreened, 1);
+  assert.equal(task2.counts.cached, 1);
+
+  // 任务 3：显式开启评论读取时，不能复用仅含正文的缓存，必须重新抓详情
+  returnComments = true;
+  const task3 = manager.create({ keywords: '余杭', housingEnabled: true, readComments: true }, { apiKey: 'k', amapKey: 'a' });
+  await finished(manager, task3);
+  assert.equal(detailCalls.length, 2);
+  assert.equal(detailCalls[1].load_all_comments, true);
+
+  // 手动按需补读单帖评论：对 task1 中待核实的 keep-me 补读评论后变为 matched
+  const pendingItem = task1.items.find(item => item.sourceNoteId === 'keep-me');
+  assert.equal(pendingItem.status, 'pending');
+  const updated = await manager.fetchComments(task1.id, pendingItem.id, { apiKey: 'k', amapKey: 'a' });
+  assert.equal(detailCalls.length, 3);
+  assert.equal(detailCalls[2].load_all_comments, true);
+  assert.equal(updated.items.find(item => item.sourceNoteId === 'keep-me').status, 'matched');
+});
+
+test('连续 2 次详情异常或命中限流关键词立即熔断保护账号', async t => {
+  let calls = 0;
+  const manager = await fixture(t, {
+    openMcp: async () => ({
+      async close() {},
+      async call(name) {
+        if (name === 'check_login_status') return { structuredContent: { isLoggedIn: true } };
+        if (name === 'search_feeds') {
+          return { structuredContent: { feeds: [{ id: 'a', xsecToken: 't' }, { id: 'b', xsecToken: 't' }, { id: 'c', xsecToken: 't' }] } };
+        }
+        calls++;
+        return { structuredContent: { data: {} } }; // 空详情（静默限流）
+      }
+    })
+  });
+  const task = manager.create({ keywords: '测试', aiEnabled: false }, {});
+  await finished(manager, task);
+  assert.equal(task.status, 'failed');
+  assert.equal(calls, 2); // 第 2 次空详情即熔断，不再请求第 3 条
+  assert.match(task.stopReason, /自动停止任务以保护账号/u);
 });

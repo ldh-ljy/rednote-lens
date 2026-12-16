@@ -19,15 +19,16 @@ export function validateConfig(input = {}) {
     commentKeywords: words(input.commentKeywords), requirement: String(input.requirement ?? '').trim(),
     minLikes: number('minLikes', 0, 0, 100000000), minCollects: number('minCollects', 0, 0, 100000000),
     days: number('days', 30, 0, 3650), minRelevance: number('minRelevance', 75, 0, 100),
-    maxCandidates: number('maxCandidates', 30, 1, 200), maxResults: number('maxResults', 20, 1, 100),
+    maxCandidates: number('maxCandidates', 10, 1, 200), maxResults: number('maxResults', 20, 1, 100),
     commentLimit: number('commentLimit', 50, 1, 300), replyLimit: number('replyLimit', 20, 1, 300),
     readComments: boolean('readComments'), expandReplies: boolean('expandReplies'), aiEnabled: boolean('aiEnabled', true),
+    useCache: boolean('useCache', true),
     housingEnabled: boolean('housingEnabled'), housingArea: String(input.housingArea ?? '').trim(), housing: input.housing ?? {},
     mode: input.mode ?? 'live', noteType: input.noteType ?? 'all', sortBy: input.sortBy ?? 'relevance'
   };
   if (!config.keywords.length || config.keywords.length > 5 || config.keywords.some(x => x.length > 100)) throw new AppError('请输入 1–5 组关键词，每组不超过 100 字');
   if (config.mode !== 'live' || !['all', 'normal', 'video'].includes(config.noteType) || !['relevance', 'likes', 'newest', 'value'].includes(config.sortBy)) throw new AppError('模式、类型或排序无效');
-  if(config.housingEnabled){config.readComments=true;config.expandReplies=true;}
+  if (!config.readComments) config.expandReplies = false;
   if (config.requirement.length > 2000 || ['mustInclude', 'exclude', 'commentKeywords'].some(k => config[k].length > 20 || config[k].some(x => x.length > 100))) throw new AppError('筛选文本过长');
   if (config.commentKeywords.length && !config.readComments) throw new AppError('筛选评论关键词时，请开启评论读取');
   return config;
@@ -84,6 +85,52 @@ export function normalizeNote(feed, detail, keyword, now = new Date().toISOStrin
     url: url.toString(), keyword, collectedAt: now, detailLoaded: !!data?.note,
     coverage: '仅标题与正文；未解析图片、视频和音频', source: 'xiaohongshu-mcp'
   };
+}
+
+export function preScreenFeed(feed, config) {
+  const card = feed?.noteCard ?? feed?.note_card ?? {};
+  const title = String(card.displayTitle ?? card.display_title ?? card.title ?? '').trim();
+  const lower = title.toLowerCase();
+  const type = card.type ?? feed?.type ?? null;
+  const metrics = card.interactInfo ?? card.interact_info ?? {};
+  const likes = parseMetric(metrics.likedCount ?? metrics.liked_count);
+  const collects = parseMetric(metrics.collectedCount ?? metrics.collected_count);
+  const failures = [];
+  if (title) {
+    for (const word of config.exclude ?? []) {
+      if (lower.includes(word.toLowerCase())) failures.push(`列表标题命中排除词「${word}」`);
+    }
+  }
+  if (config.noteType && config.noteType !== 'all' && type && type !== config.noteType) {
+    failures.push('列表笔记类型不符');
+  }
+  for (const [metric, min, label] of [[likes, config.minLikes ?? 0, '点赞'], [collects, config.minCollects ?? 0, '收藏']]) {
+    if (min > 0 && metric.value !== null && (metric.upper ?? Infinity) < min) {
+      failures.push(`列表${label}不足 ${min}`);
+    }
+  }
+  if (config.housingEnabled && title) {
+    if (/(?:求租|求合租)/u.test(title) && !/(?:非求租|不是求租)/u.test(title)) {
+      failures.push('列表标题为求租信息，未打开详情页');
+    }
+    if (/(?:已租|已出租|已转出|已定出|已下架)/u.test(title) && !/(?:未租|还没租|没租出)/u.test(title)) {
+      failures.push('列表标题显示已出租或已失效，未打开详情页');
+    }
+    if (!/整租|整套/u.test(title) && /(?:合租|找室友|招室友|限女生|限男生|主卧出租|次卧出租|单间出租|出租单间|转租单间|单间转租|独立单间)/u.test(title) && !/(?:非合租|不合租|不是合租)/u.test(title)) {
+      failures.push('列表标题为合租或单间，未打开详情页');
+    }
+    const hasTwoOne = /(?:两室一厅|2室1厅|二室一厅|两房一厅|2房1厅|二房一厅)/u.test(title);
+    const hasTwoRoom = /(?:两室|2室|两房|2房|二室|二房)/u.test(title);
+    if (!hasTwoOne && (/(?:两室两厅|2室2厅|二室二厅)/u.test(title) || (!hasTwoRoom && /(?:一室|1室|一房|1房|单身公寓|三室|3室|三房|3房|四室|4室|四房|4房|五室|5室)/u.test(title)))) {
+      failures.push('列表标题显示非两室一厅户型，未打开详情页');
+    }
+    const targetDistrict = config.housing?.district ?? '余杭区';
+    if (targetDistrict === '余杭区' && !/余杭|未来科技城|闲林|良渚|仓前|五常|中泰|瓶窑|仁和|径山/u.test(title)) {
+      const otherDistrict = title.match(/(?:上城区|拱墅区|西湖区|滨江区|萧山区|临平区|钱塘区|富阳区|临安区)/u);
+      if (otherDistrict) failures.push(`列表标题标注${otherDistrict[0]}（非余杭区），未打开详情页`);
+    }
+  }
+  return { rejected: failures.length > 0, failures };
 }
 
 export function evaluateRules(note, config, startedAt) {

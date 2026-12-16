@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMetric, normalizeNote, evaluateRules, validateConfig, csvCell } from '../server/domain.js';
+import { parseMetric, normalizeNote, evaluateRules, preScreenFeed, validateConfig, csvCell } from '../server/domain.js';
 import { assessNote } from '../server/deepseek.js';
 import { validateMcpUrl, unpackTool } from '../server/mcp.js';
 
@@ -36,11 +36,27 @@ test('评论关键词同时检索一级评论及回复，未命中作为待核�
   assert.equal(evaluateRules(n, { ...c, commentKeywords: ['求链接'] }, startedAt).status, 'pending');
 });
 
-test('租房模式强制读取评论和回复，并按平台 ID 标识作者而非同名昵称',()=>{
-  const c=validateConfig({keywords:'余杭',housingEnabled:true,readComments:false,expandReplies:false});
-  assert.equal(c.readComments,true);assert.equal(c.expandReplies,true);
+test('租房模式默认轻读正文不强制滚评论，开启后按平台 ID 标识作者而非同名昵称',()=>{
+  const c=validateConfig({keywords:'余杭',housingEnabled:true});
+  assert.equal(c.readComments,false);assert.equal(c.expandReplies,false);assert.equal(c.maxCandidates,10);assert.equal(c.useCache,true);
+  const cWithComments=validateConfig({keywords:'余杭',housingEnabled:true,readComments:true,expandReplies:true});
+  assert.equal(cWithComments.readComments,true);assert.equal(cWithComments.expandReplies,true);
   const n=normalizeNote({id:'n'}, {data:{note:{user:{userId:'owner',nickname:'同名'}},comments:{list:[{id:'r',content:'80平吗',userInfo:{userId:'other',nickname:'同名'},subComments:[{id:'a',content:'是的',userInfo:{userId:'owner',nickname:'同名'}}]}]}}}, '余杭');
   assert.equal(n.comments[0].isAuthor,false);assert.equal(n.comments[1].isAuthor,true);assert.equal(n.comments[1].parentId,'r');
+});
+test('列表前置过滤仅淘汰明确不符项，不误伤有效或含否定词标题', () => {
+  const normalCfg = validateConfig({ keywords: '徒步', exclude: '代购', minLikes: 100, noteType: 'normal' });
+  assert.equal(preScreenFeed({ id: '1', noteCard: { displayTitle: '杭州代购推荐', type: 'normal', interactInfo: { likedCount: '500' } } }, normalCfg).rejected, true);
+  assert.equal(preScreenFeed({ id: '2', noteCard: { displayTitle: '周末徒步', type: 'video', interactInfo: { likedCount: '500' } } }, normalCfg).rejected, true);
+  assert.equal(preScreenFeed({ id: '3', noteCard: { displayTitle: '周末徒步', type: 'normal', interactInfo: { likedCount: '50' } } }, normalCfg).rejected, true);
+  assert.equal(preScreenFeed({ id: '4', noteCard: { displayTitle: '周末徒步', type: 'normal', interactInfo: { likedCount: '1.0千' } } }, normalCfg).rejected, false);
+  const houseCfg = validateConfig({ keywords: '余杭 整租 两室一厅', housingEnabled: true });
+  assert.equal(preScreenFeed({ id: 'h1', noteCard: { displayTitle: '诚心求租余杭两室一厅' } }, houseCfg).rejected, true);
+  assert.equal(preScreenFeed({ id: 'h2', noteCard: { displayTitle: '未来科技城主卧出租 限女生合租' } }, houseCfg).rejected, true);
+  assert.equal(preScreenFeed({ id: 'h3', noteCard: { displayTitle: '余杭三室两厅整租' } }, houseCfg).rejected, true);
+  assert.equal(preScreenFeed({ id: 'h4', noteCard: { displayTitle: '萧山区两室一厅整租' } }, houseCfg).rejected, true);
+  assert.equal(preScreenFeed({ id: 'h5', noteCard: { displayTitle: '余杭整租两室一厅 非合租 房东直租' } }, houseCfg).rejected, false);
+  assert.equal(preScreenFeed({ id: 'h6', noteCard: { displayTitle: '余杭一室两室三室整租房源合集' } }, houseCfg).rejected, false);
 });
 test('配置校验阻止超限采集与未开启评论的评论筛选', () => {
   assert.throws(() => validateConfig({ keywords: 'a', maxCandidates: 201 }));

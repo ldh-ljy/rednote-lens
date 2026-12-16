@@ -47,16 +47,16 @@ function updateSearchSummary() {
 function formConfig() {
   const form = new FormData($('#search-form'));
   const data = Object.fromEntries(form);
-  for (const name of ['aiEnabled', 'readComments', 'expandReplies']) data[name] = $(`#${name}`).checked;
+  for (const name of ['aiEnabled', 'readComments', 'expandReplies', 'useCache']) data[name] = $(`#${name}`).checked;
   data.housingEnabled = $('#search-form').dataset.searchType === 'housing';
   data.housing = housingFormConfig();
   if (data.housingEnabled) {
     const areas = [...new Set(data.housingArea.split(/[,，\n]/u).map(area => area.trim()).filter(Boolean))];
-    const prefixes = areas.length ? areas : ['余杭', '未来科技城'];
+    const prefixes = areas.length ? areas : ['余杭'];
     data.keywords = prefixes.map(area => `${area} 整租 两室一厅`);
-    data.aiEnabled = true; data.sortBy = 'value'; data.readComments = true; data.expandReplies = true;
+    data.aiEnabled = true; data.sortBy = 'value';
   }
-  if (!data.readComments) data.commentKeywords = '';
+  if (!data.readComments) { data.expandReplies = false; data.commentKeywords = ''; }
   return data;
 }
 function restoreConfig(config) {
@@ -67,6 +67,7 @@ function restoreConfig(config) {
     if (input.type === 'checkbox') input.checked = value;
     else input.value = Array.isArray(value) ? value.join('，') : value;
   }
+  if (config.useCache === undefined) $('#useCache').checked = true;
   if (config.housingEnabled) $('#housingArea').value = config.housingArea ?? '';
   $('#ai-options').hidden = !config.aiEnabled;
   $('#comment-options').hidden = !config.readComments;
@@ -200,6 +201,7 @@ function resultCard(note, task, index) {
   const isHousingListing = !!note.housing;
   const canReview = isHousingListing && (status !== 'rejected' || note.manualReview) && !active(task);
   const canSave = isHousingListing && status !== 'rejected';
+  const canFetchComments = !active(task) && note.detailLoaded && !note.commentsRead && status !== 'rejected' && !!note.url;
   const id = escape(note.id);
   const title = note.housing?.community && note.housing.map?.reasonCode !== 'community_unconfirmed'
     ? note.housing.community : note.title;
@@ -207,13 +209,14 @@ function resultCard(note, task, index) {
   const actionLinks = isHousing ? `<div class="housing-card-actions">
     <button type="button" class="button small" data-note="${id}">查看详情</button>
     ${note.url ? `<a class="button small" href="${escape(note.url)}" target="_blank" rel="noreferrer">看小红书原帖</a>` : ''}
+    ${canFetchComments ? `<button type="button" class="button small" data-fetch-comments="${id}">补读评论</button>` : ''}
     ${canReview ? `<button type="button" class="button small" data-review-note="${id}">${note.manualReview ? '编辑确认信息' : '补充已确认信息'}</button>` : ''}
     ${canSave ? `<button type="button" class="button small" data-save-note="${id}" aria-pressed="false">收藏</button>` : ''}
   </div>` : '';
   return `<article class="note-card${isHousing ? ' housing-result-card' : ''}">
     ${isHousing ? '' : `<div class="note-thumb tone-${index % 4}" aria-hidden="true"><small>TEXT PREVIEW</small><strong>${escape(note.keyword.slice(0, 8))}</strong><small>${note.type === 'video' ? 'VIDEO' : 'NOTE'}</small></div>`}
     <div class="note-body">
-      <div class="note-topline"><button class="note-title" data-note="${id}">${escape(title)}</button>${note.manualReview ? '<span class="pill">用户确认</span>' : !isHousing && note.ai ? `<span class="score">${note.ai.score} 分</span>` : ''}</div>
+      <div class="note-topline"><button class="note-title" data-note="${id}">${escape(title)}</button>${note.manualReview ? '<span class="pill">用户确认</span>' : note.cachedFrom ? '<span class="pill">本地缓存</span>' : note.preScreened ? '<span class="pill">列表预筛</span>' : !isHousing && note.ai ? `<span class="score">${note.ai.score} 分</span>` : ''}</div>
       ${noteContext}
       <div class="note-author">${escape(note.author)} · ${date(note.publishedAt)}</div>
       ${housingCard(note, escape)}
@@ -222,7 +225,8 @@ function resultCard(note, task, index) {
       <div class="reason-chips">${reasons.map(reason => `<span class="${status}">${escape(reason)}</span>`).join('')}</div>
       <div class="note-metrics">
         ${isHousing ? '' : `<span>♡ ${escape(metric(note.likes))}</span><span>☆ ${escape(metric(note.collects))}</span><span>☏ ${escape(metric(note.commentCount))}</span>`}
-        ${task.config.readComments ? `<span>已读 ${note.rootCommentsRead} 条一级评论${note.comments.length > note.rootCommentsRead ? ` · 含回复共 ${note.comments.length} 条` : ''}</span>` : ''}
+        ${note.commentsRead || task.config.readComments ? `<span>已读 ${note.rootCommentsRead} 条一级评论${note.comments.length > note.rootCommentsRead ? ` · 含回复共 ${note.comments.length} 条` : ''}</span>` : ''}
+        ${!isHousing && canFetchComments ? `<button class="text-button" data-fetch-comments="${id}">补读评论</button>` : ''}
         ${isHousing ? '' : `<button class="text-button" data-note="${id}">查看详情</button>`}
       </div>
       ${actionLinks}
@@ -249,7 +253,7 @@ function renderTask() {
       <div><strong>${c.pending}</strong><span>待核实</span></div>
       <div><strong>${c.matched}</strong><span>符合条件</span></div>
     </div>
-    <p class="coverage">${escape(task.stopReason || task.coverage)}${c.failed ? `<br>${c.failed} 条读取失败，可在任务日志中查看。` : ''}</p>
+    <p class="coverage">${escape(task.stopReason || task.coverage)}${(c.preScreened || c.cached) ? `<br>本次节省请求：列表预筛跳过 ${c.preScreened ?? 0} 条，复用本地缓存 ${c.cached ?? 0} 条。` : ''}${c.failed ? `<br>${c.failed} 条读取失败，可在任务日志中查看。` : ''}</p>
   </div>`;
   $('#task-progress .progress-fill').style.width = `${percent}%`;
   const isHousing = !!task.config.housingEnabled;
@@ -299,7 +303,7 @@ async function refreshHistory() { state.tasks = await api('/api/tasks'); renderH
 function showNote(id) {
   const n = state.task?.items.find(x => x.id === id); if (!n) return;
   const matches = new Set(n.rules.commentMatches.map(c => c.id));
-  $('#detail-content').innerHTML = `<h3 class="detail-title">${escape(n.title)}</h3><p class="detail-meta"><span>${escape(n.author)}</span><span>${date(n.publishedAt)}（北京时间）</span><span>小红书笔记</span></p><div class="note-metrics"><span>♡ 点赞 ${escape(metric(n.likes))}</span><span>☆ 收藏 ${escape(metric(n.collects))}</span><span>☏ 评论 ${escape(metric(n.commentCount))}</span></div><section class="detail-section"><h3>正文</h3><p>${escape(n.content || '正文未获取')}</p><div class="hint">${escape(n.coverage)} · 采集于 ${date(n.collectedAt)}</div></section>${n.ai ? `<section class="detail-section"><h3>✧ ${escape(n.ai.model)} · 相关性 ${n.ai.score} 分</h3><p>${escape(n.ai.reason)}</p>${n.ai.evidence.map(e => `<blockquote>${escape(e)}</blockquote>`).join('')}</section>` : ''}${[...n.rules.unknowns, ...n.rules.failures].length ? `<section class="detail-section"><h3>筛选说明</h3><p>${escape([...n.rules.unknowns, ...n.rules.failures].join('\n'))}</p></section>` : ''}<section class="detail-section"><h3>评论读取 · ${n.rootCommentsRead} 条一级评论 / ${n.comments.length} 条含回复</h3><div class="hint">${state.task.config.readComments ? '仅代表本次实际读取的样本；目标数量不保证全部达到。浅色背景表示命中评论关键词。' : '本任务未启用评论读取。'}</div>${n.comments.map(c => `<div class="comment-item ${c.parentId ? 'reply' : ''} ${matches.has(c.id) ? 'hit' : ''}"><strong>${c.parentId ? '↳ ' : ''}${c.isAuthor?'作者 · ':''}${escape(c.author)} · ♡ ${escape(metric(c.likes))}</strong><p>${escape(c.content)}</p></div>`).join('')}</section>${n.url ? `<a class="button primary detail-link" href="${escape(n.url)}" target="_blank" rel="noreferrer">在小红书查看原文 ↗</a>` : '<p class="hint">原文链接不可用。</p>'}`;
+  $('#detail-content').innerHTML = `<h3 class="detail-title">${escape(n.title)}</h3><p class="detail-meta"><span>${escape(n.author)}</span><span>${date(n.publishedAt)}（北京时间）</span><span>小红书笔记</span></p><div class="note-metrics"><span>♡ 点赞 ${escape(metric(n.likes))}</span><span>☆ 收藏 ${escape(metric(n.collects))}</span><span>☏ 评论 ${escape(metric(n.commentCount))}</span></div><section class="detail-section"><h3>正文</h3><p>${escape(n.content || '正文未获取')}</p><div class="hint">${escape(n.coverage)} · 采集于 ${date(n.collectedAt)}</div></section>${n.ai ? `<section class="detail-section"><h3>✧ ${escape(n.ai.model)} · 相关性 ${n.ai.score} 分</h3><p>${escape(n.ai.reason)}</p>${n.ai.evidence.map(e => `<blockquote>${escape(e)}</blockquote>`).join('')}</section>` : ''}${[...n.rules.unknowns, ...n.rules.failures].length ? `<section class="detail-section"><h3>筛选说明</h3><p>${escape([...n.rules.unknowns, ...n.rules.failures].join('\n'))}</p></section>` : ''}<section class="detail-section"><h3>评论读取 · ${n.rootCommentsRead} 条一级评论 / ${n.comments.length} 条含回复</h3><div class="hint">${n.commentsRead || state.task.config.readComments ? '仅代表本次实际读取的样本；目标数量不保证全部达到。浅色背景表示命中评论关键词。' : '本任务未自动读取评论；可在结果卡片按需点击「补读评论」。'}</div>${n.comments.map(c => `<div class="comment-item ${c.parentId ? 'reply' : ''} ${matches.has(c.id) ? 'hit' : ''}"><strong>${c.parentId ? '↳ ' : ''}${c.isAuthor?'作者 · ':''}${escape(c.author)} · ♡ ${escape(metric(c.likes))}</strong><p>${escape(c.content)}</p></div>`).join('')}</section>${n.url ? `<a class="button primary detail-link" href="${escape(n.url)}" target="_blank" rel="noreferrer">在小红书查看原文 ↗</a>` : '<p class="hint">原文链接不可用。</p>'}`;
   if(n.housing)$('#detail-content').insertAdjacentHTML('afterbegin',housingDetail(n,escape));
   $('#detail-dialog').showModal();
 }
@@ -339,6 +343,19 @@ document.addEventListener('click', async event => {
     }
     if (b.hasAttribute('data-edit-search')) $($('#search-form').dataset.searchType === 'housing' ? '#housingArea' : '#keywords').focus();
     if (b.dataset.note) showNote(b.dataset.note);
+    if (b.dataset.fetchComments && state.task && !active(state.task)) {
+      b.disabled = true;
+      const originalText = b.textContent;
+      b.textContent = '补读中…';
+      try {
+        state.task = await api(`/api/tasks/${state.task.id}/fetch-comments`, { method: 'POST', body: { itemId: b.dataset.fetchComments, expandReplies: false } });
+        renderTask();
+        await refreshHistory();
+        toast('已按需补读该帖评论并重新筛选');
+      } finally {
+        if (b.isConnected) { b.disabled = false; b.textContent = originalText; }
+      }
+    }
     if (b.dataset.task) {
       state.task = await api(`/api/tasks/${b.dataset.task}`);
       state.filter = null;
