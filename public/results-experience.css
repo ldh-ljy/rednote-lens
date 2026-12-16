@@ -1,0 +1,110 @@
+.housing-result-overview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem 1rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid #edeef3;
+  color: #455266;
+}
+
+.housing-result-overview p,
+.housing-result-overview label {
+  margin: 0;
+  font-size: .875rem;
+  line-height: 1.5;
+}
+
+.housing-result-overview label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.housing-result-overview select {
+  width: auto;
+  min-height: 2.25rem;
+  padding-block: .5rem;
+  font-size: .875rem;
+}
+
+.housing-empty {
+  padding: 2.5rem 1.25rem;
+  color: #455266;
+}
+
+.housing-empty strong {
+  color: #242b3b;
+  font-size: 1rem;
+}
+
+.housing-empty p {
+  margin: .5rem 0 0;
+  font-size: .875rem;
+}
+
+.housing-empty-actions,
+.housing-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+
+.housing-empty-actions { justify-content: center; }
+
+.housing-card-actions .button,
+.housing-empty-actions .button {
+  min-height: 2.5rem;
+  font-size: .875rem;
+}
+
+.housing-card-actions [aria-pressed="true"] {
+  background: #fff2f5;
+  border-color: #edafbf;
+  color: #8e2040;
+}
+
+.housing-progress-preview,
+.housing-source-title {
+  color: #455266;
+  font-size: .875rem;
+  line-height: 1.5;
+}
+
+.housing-source-title { margin: .25rem 0; }
+
+.housing-progress-preview { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; padding-block: .75rem; }
+.housing-progress-preview p { margin: 0; }
+
+.housing-result-card .housing-reason-heading {
+  margin: .875rem 0 .25rem;
+  color: #242b3b;
+  font-size: .875rem;
+  font-weight: 650;
+}
+
+.housing-result-card .reason-chips span {
+  background: #f6f7fa;
+  color: #374255;
+  font-size: .875rem;
+}
+
+.housing-result-card .reason-chips .pending {
+  background: #fff4da;
+  color: #6b460e;
+}
+
+.housing-summary-top > .housing-ranking-unavailable {
+  background: #eef1f6;
+  color: #455266;
+}
+
+.housing-summary .housing-map-state { font-weight: 650; }
+.housing-summary .housing-map-pending { color: #6b460e; }
+
+@media (max-width: 500px) {
+  .housing-result-overview { padding-inline: 1rem; }
+  .housing-card-actions .button { flex: 1 1 auto; }
+}

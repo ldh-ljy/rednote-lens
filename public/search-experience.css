@@ -1,0 +1,63 @@
+.search-scope .form-grid {
+  margin-top: 0.7rem;
+}
+
+.search-run-summary {
+  color: #515969;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 0.8rem 0;
+}
+
+.search-advanced {
+  padding-bottom: 0;
+}
+
+.search-advanced > summary {
+  margin-bottom: 18px;
+  font-size: 0.875rem;
+}
+
+.search-advanced > .form-section {
+  padding: 1rem 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+}
+
+.housing-advanced {
+  margin-top: 1rem;
+  color: #626a79;
+  font-size: 0.875rem;
+}
+
+.housing-advanced > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.page-heading #switch-search-type { font-size: .875rem; white-space: nowrap; }
+
+.housing-config .housing-rules { margin-top: 0; }
+
+.history-actions {
+  flex-wrap: wrap;
+}
+
+.history-actions .pill {
+  font-size: 0.8125rem;
+}
+
+@media (max-width: 500px) {
+  .search-scope .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .history-row > .history-info {
+    flex-basis: 100%;
+  }
+
+  .history-actions {
+    margin-left: 0;
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "rednote-lens",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "小红书 AI 检索工作台 · DeepSeek + xiaohongshu-mcp",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env server/index.js",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "test": "node --test test/*.test.js",
+    "check": "node --check server/index.js && node --check server/housing.js && node --check server/housing-sources.js && node --check server/amap.js && node --check server/housing-pipeline.js && node --check public/app.js && node --check public/housing-ui.js && node --check public/housing-actions.js && node --check server/housing-review.js"
+  },
+  "dependencies": { "@modelcontextprotocol/sdk": "^1.25.0" },
+  "engines": { "node": ">=22" }
+}
